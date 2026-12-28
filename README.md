@@ -1,0 +1,79 @@
+# Makazi — Kenya Real Estate Marketplace
+
+A Kenya-first property marketplace for buyers, tenants, sellers, landlords and agents.
+
+## Stack
+- React + TypeScript + Vite + Tailwind CSS
+- Node.js + Express + TypeScript
+- PostgreSQL + Prisma
+- JWT access authentication, bcrypt password hashing
+- Cloudinary-ready image storage configuration
+
+## Requirements
+Node.js 24 LTS, npm 10+, PostgreSQL 15+. Node.js 25 is end-of-life and should not be used.
+
+## Quick start
+1. Copy `apps/api/.env.example` to `apps/api/.env` and set `DATABASE_URL`, `JWT_SECRET`, and `CLIENT_ORIGIN`.
+2. Copy `apps/web/.env.example` to `apps/web/.env` and set `VITE_API_URL=http://localhost:4000/api`.
+3. From the repository root, install dependencies: `npm install` (or `npm ci` when a valid `package-lock.json` is present).
+4. Generate Prisma client and migrate: `npm run db:generate -w @makazi/api && npm run db:migrate -w @makazi/api`
+5. Start both apps: `npm run dev`
+
+Web: http://localhost:5173  
+API health: http://localhost:4000/api/health
+
+## Environment variables
+See each app's `.env.example`. Never commit real secrets. Production must use HTTPS origins and a high-entropy JWT secret.
+
+## API overview
+- `GET /api/health`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/properties` — paginated/filterable public listings
+- `GET /api/properties/:slug`
+- `POST /api/properties` — authenticated seller/agent/landlord
+- `PATCH /api/properties/:id` — owner or admin
+- `POST /api/favorites/:propertyId`
+- `DELETE /api/favorites/:propertyId`
+- `POST /api/inquiries`
+- `GET /api/me`
+
+The frontend includes a graceful demo catalogue when the API is not configured, so the interface can be reviewed before database setup. Demo data is not persisted.
+
+## Production deployment
+### PostgreSQL / Prisma
+Set `DATABASE_URL` to your PostgreSQL connection string. For hosted databases, use the provider's pooled runtime URL where available and a direct URL for migrations if required by the provider. Run `npx prisma migrate deploy` during deployment.
+
+### Render API
+- Root directory: repository root
+- Build command: `npm install && npm run build -w @makazi/api && npm run db:generate -w @makazi/api`
+- Start command: `npm run start -w @makazi/api`
+- Set `DATABASE_URL`, `JWT_SECRET`, `CLIENT_ORIGIN`, `NODE_ENV=production`.
+- Configure a persistent database and HTTPS frontend origin.
+
+### Vercel frontend
+- Root directory: repository root
+- Build command: `npm install && npm run build -w @makazi/web`
+- Output directory: `apps/web/dist`
+- Set `VITE_API_URL` to the HTTPS API origin plus `/api`.
+
+## Security and operational notes
+- Authentication uses bcrypt and short-lived JWTs. The starter stores the token client-side; for a higher-assurance production deployment, move to secure, HttpOnly, SameSite cookies with CSRF protection.
+- Add email verification, password reset, MFA for administrators, and abuse monitoring before public launch.
+- Configure Cloudinary upload signatures server-side; do not expose API secrets in the browser.
+- Add a queue for email/notification delivery, Redis caching, request tracing, error tracking and load tests before scaling.
+- Property ownership and agent credentials require a real verification workflow and human review. A verified platform account is not proof of title.
+- Payments and M-Pesa are intentionally not enabled until merchant credentials, callback handling, reconciliation and compliance review are configured.
+
+## Product scope / backlog
+1. Foundation and schema — included.
+2. Authentication and authorization — included.
+3. Public property discovery, filters, detail pages — included.
+4. Seller listing creation and ownership — included.
+5. Favorites and inquiries — included.
+6. Agent profiles, viewing workflow and admin moderation — next iteration.
+7. Cloudinary signed uploads, email verification, saved searches, analytics — next iteration.
+8. M-Pesa premium listing payments and map search — integration phase.
+
+## Testing
+Run `npm test`. Add integration tests against a disposable PostgreSQL database before production release.

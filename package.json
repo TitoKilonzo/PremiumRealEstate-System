@@ -1,0 +1,8 @@
+{
+  "name":"makazi-marketplace",
+  "private":true,
+  "version":"1.0.0",
+  "workspaces":["apps/web","apps/api"],
+  "scripts":{"dev":"concurrently -n API,WEB -c blue,green \"npm run dev -w @makazi/api\" \"npm run dev -w @makazi/web\"","build":"npm run build -w @makazi/api && npm run build -w @makazi/web","test":"npm run test -w @makazi/api && npm run test -w @makazi/web"},
+  "devDependencies":{"concurrently":"^9.1.2"}
+}
