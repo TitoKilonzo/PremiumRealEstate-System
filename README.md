@@ -12,15 +12,16 @@ A Kenya-first property marketplace for buyers, tenants, sellers, landlords and a
 ## Requirements
 Node.js 24 LTS, npm 10+, PostgreSQL 15+. Node.js 25 is end-of-life and should not be used.
 
-## Quick start
-1. Copy `apps/api/.env.example` to `apps/api/.env` and set `DATABASE_URL`, `JWT_SECRET`, and `CLIENT_ORIGIN`.
-2. Copy `apps/web/.env.example` to `apps/web/.env` and set `VITE_API_URL=http://localhost:4000/api`.
-3. From the repository root, install dependencies: `npm install` (or `npm ci` when a valid `package-lock.json` is present).
-4. Generate Prisma client and migrate: `npm run db:generate -w @makazi/api && npm run db:migrate -w @makazi/api`
-5. Start both apps: `npm run dev`
+## Quick start (run from the repository root)
+1. `npm install`
+2. Copy `apps/api/.env.example` to `apps/api/.env` and set your PostgreSQL password in `DATABASE_URL`, plus a random `JWT_SECRET`.
+3. Copy `apps/web/.env.example` to `apps/web/.env`.
+4. `npm run db:generate -w @makazi/api`
+5. `npm run db:migrate -w @makazi/api` (creates the database if needed and applies the migrations)
+6. `npm run dev`
 
 Web: http://localhost:5173  
-API health: http://localhost:4000/api/health
+API health (also checks the database): http://localhost:4000/api/health
 
 ## Environment variables
 See each app's `.env.example`. Never commit real secrets. Production must use HTTPS origins and a high-entropy JWT secret.
@@ -29,6 +30,7 @@ See each app's `.env.example`. Never commit real secrets. Production must use HT
 - `GET /api/health`
 - `POST /api/auth/register`
 - `POST /api/auth/login`
+- `POST /api/auth/logout`
 - `GET /api/properties` — paginated/filterable public listings
 - `GET /api/properties/:slug`
 - `POST /api/properties` — authenticated seller/agent/landlord
@@ -58,7 +60,8 @@ Set `DATABASE_URL` to your PostgreSQL connection string. For hosted databases, u
 - Set `VITE_API_URL` to the HTTPS API origin plus `/api`.
 
 ## Security and operational notes
-- Authentication uses bcrypt and short-lived JWTs. The starter stores the token client-side; for a higher-assurance production deployment, move to secure, HttpOnly, SameSite cookies with CSRF protection.
+- Sessions are short-lived JWTs in an HttpOnly cookie. Logout invalidates all of the user's sessions. State-changing requests must send `X-Requested-With: makazi` from an allowed origin.
+- Deployment: `vercel.app` and `onrender.com` are different sites, so the default `COOKIE_SAMESITE=lax` will not keep users signed in there. Prefer one custom domain (`app.` and `api.` subdomains). `COOKIE_SAMESITE=none` also works, but browsers that block third-party cookies will reject it. Set `TRUST_PROXY=1` on Render.
 - Add email verification, password reset, MFA for administrators, and abuse monitoring before public launch.
 - Configure Cloudinary upload signatures server-side; do not expose API secrets in the browser.
 - Add a queue for email/notification delivery, Redis caching, request tracing, error tracking and load tests before scaling.

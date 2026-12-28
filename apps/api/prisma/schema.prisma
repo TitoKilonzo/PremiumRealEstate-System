@@ -1,76 +1,116 @@
 generator client {
   provider = "prisma-client-js"
 }
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
-enum Role { BUYER TENANT SELLER LANDLORD AGENT ADMIN }
-enum PropertyType { HOUSE APARTMENT LAND COMMERCIAL }
-enum ListingType { SALE RENT }
-enum PropertyStatus { DRAFT PUBLISHED UNDER_REVIEW REJECTED ARCHIVED }
-enum InquiryStatus { NEW CONTACTED CLOSED }
+
+enum Role {
+  BUYER
+  TENANT
+  SELLER
+  LANDLORD
+  AGENT
+  ADMIN
+}
+
+enum PropertyType {
+  HOUSE
+  APARTMENT
+  LAND
+  COMMERCIAL
+}
+
+enum ListingType {
+  SALE
+  RENT
+}
+
+enum PropertyStatus {
+  DRAFT
+  PUBLISHED
+  UNDER_REVIEW
+  REJECTED
+  ARCHIVED
+}
+
+enum InquiryStatus {
+  NEW
+  CONTACTED
+  CLOSED
+}
+
 model User {
-  id           String       @id @default(uuid())
+  id           String        @id @default(uuid())
   fullName     String
-  email        String       @unique
+  email        String        @unique
   phone        String?
   passwordHash String
+  tokenVersion Int           @default(0)
   roles        UserRole[]
   agentProfile AgentProfile?
   properties   Property[]
   favorites    Favorite[]
-  inquiries    Inquiry[]    @relation("InquirySender")
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  inquiries    Inquiry[]     @relation("InquirySender")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
   @@index([createdAt])
 }
+
 model UserRole {
   id     String @id @default(uuid())
   userId String
   role   Role
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@unique([userId, role])
   @@index([role])
 }
+
 model AgentProfile {
-  id          String  @id @default(uuid())
-  userId      String  @unique
-  agencyName  String?
-  bio         String?
-  verified    Boolean @default(false)
-  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         String  @id @default(uuid())
+  userId     String  @unique
+  agencyName String?
+  bio        String?
+  verified   Boolean @default(false)
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
 model Property {
-  id           String         @id @default(uuid())
+  id           String            @id @default(uuid())
   ownerId      String
   title        String
-  slug         String         @unique
+  slug         String            @unique
   description  String
   propertyType PropertyType
   listingType  ListingType
-  price        Decimal        @db.Decimal(14,2)
+  price        Decimal           @db.Decimal(14, 2)
   bedrooms     Int?
   bathrooms    Int?
-  areaSqm      Decimal?       @db.Decimal(10,2)
+  areaSqm      Decimal?          @db.Decimal(10, 2)
   county       String
   town         String
   address      String?
-  status       PropertyStatus @default(DRAFT)
-  featured     Boolean        @default(false)
+  status       PropertyStatus    @default(DRAFT)
+  featured     Boolean           @default(false)
   images       PropertyImage[]
   amenities    PropertyAmenity[]
   favorites    Favorite[]
   inquiries    Inquiry[]
-  owner        User           @relation(fields: [ownerId], references: [id])
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  owner        User              @relation(fields: [ownerId], references: [id])
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
   @@index([status, listingType, propertyType])
   @@index([county, town])
   @@index([price])
   @@index([createdAt])
   @@index([ownerId, status])
 }
+
 model PropertyImage {
   id         String   @id @default(uuid())
   propertyId String
@@ -78,20 +118,25 @@ model PropertyImage {
   altText    String?
   position   Int      @default(0)
   property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
   @@index([propertyId, position])
 }
+
 model Amenity {
   id         String            @id @default(uuid())
   name       String            @unique
   properties PropertyAmenity[]
 }
+
 model PropertyAmenity {
   propertyId String
   amenityId  String
   property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   amenity    Amenity  @relation(fields: [amenityId], references: [id], onDelete: Cascade)
+
   @@id([propertyId, amenityId])
 }
+
 model Favorite {
   id         String   @id @default(uuid())
   userId     String
@@ -99,37 +144,45 @@ model Favorite {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   createdAt  DateTime @default(now())
+
   @@unique([userId, propertyId])
   @@index([userId, createdAt])
 }
+
 model Inquiry {
-  id        String        @id @default(uuid())
-  senderId  String
+  id         String        @id @default(uuid())
+  senderId   String
   propertyId String
-  message   String
-  status    InquiryStatus @default(NEW)
-  sender    User          @relation("InquirySender", fields: [senderId], references: [id])
-  property  Property      @relation(fields: [propertyId], references: [id])
-  createdAt DateTime      @default(now())
+  message    String
+  status     InquiryStatus @default(NEW)
+  sender     User          @relation("InquirySender", fields: [senderId], references: [id])
+  property   Property      @relation(fields: [propertyId], references: [id])
+  createdAt  DateTime      @default(now())
+
   @@index([propertyId, status, createdAt])
   @@index([senderId, createdAt])
 }
+
 model Viewing {
   id          String   @id @default(uuid())
   requesterId String
   propertyId  String
   requestedAt DateTime
   status      String   @default("PENDING")
+
   @@index([propertyId, requestedAt])
 }
+
 model SavedSearch {
   id        String   @id @default(uuid())
   userId    String
   name      String
   criteria  Json
   createdAt DateTime @default(now())
+
   @@index([userId, createdAt])
 }
+
 model Verification {
   id         String   @id @default(uuid())
   userId     String?
@@ -137,8 +190,10 @@ model Verification {
   status     String   @default("PENDING")
   notes      String?
   createdAt  DateTime @default(now())
+
   @@index([status, createdAt])
 }
+
 model AuditLog {
   id        String   @id @default(uuid())
   userId    String?
@@ -147,5 +202,6 @@ model AuditLog {
   entityId  String?
   metadata  Json?
   createdAt DateTime @default(now())
+
   @@index([userId, createdAt])
 }

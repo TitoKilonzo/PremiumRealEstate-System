@@ -33,7 +33,7 @@ erDiagram
 ```
 
 ## API contracts
-- `POST /api/auth/register`: validated account creation, bcrypt password hash, JWT response.
+- `POST /api/auth/register`: validated account creation, bcrypt password hash, session cookie.
 - `POST /api/auth/login`: email/password authentication.
 - `GET /api/me`: authenticated profile.
 - `GET /api/properties`: public paginated catalogue; supports q, county, type, listing, minPrice and maxPrice.
@@ -49,7 +49,7 @@ erDiagram
 Indexes cover publication/type/listing, county/town, price, creation time, owner/status, favorites and inquiry queues. Catalogue endpoints cap page size at 24. Use `EXPLAIN ANALYZE` with production-like data before tuning further. Add Redis caching only after measuring repeated catalogue reads and define invalidation on listing updates.
 
 ## Security
-Helmet, strict JSON body limit, CORS allowlist, API rate limiting, Zod validation, bcrypt hashing, JWT authentication and server-side role checks are included. Before public launch, move JWTs to HttpOnly Secure SameSite cookies with CSRF protection; add email verification, password reset, MFA for admin, audit coverage, signed image uploads, malware/content checks and dependency/security scanning.
+Helmet, strict JSON body limit, CORS allowlist, API rate limiting, Zod validation, bcrypt hashing, HttpOnly cookie sessions with CSRF checks, stricter limits on sign-in and server-side role checks are included. Before public launch, add email verification, password reset, MFA for admin, audit coverage, signed image uploads, malware/content checks and dependency/security scanning.
 
 ## Kenya-specific data policy
 Currency is KES; location is county/town/neighbourhood text. Add a governed county/town reference dataset before launch. Do not treat account verification as land-title verification. Property due diligence and legal ownership checks must be independently documented. M-Pesa payments require merchant onboarding, signed callback verification, idempotency, reconciliation and compliance review.
@@ -65,7 +65,7 @@ Currency is KES; location is county/town/neighbourhood text. Add a governed coun
 
 ### Next implementation increments
 1. Automated API integration tests with disposable PostgreSQL and CI pipeline.
-2. Secure cookie sessions, email verification, password reset and admin MFA.
+2. Email verification, password reset and admin MFA.
 3. Admin moderation queue and full audit event coverage.
 4. Signed Cloudinary upload workflow and image transformations.
 5. Persistent favorites, inquiry inbox, viewing appointment workflow and notifications.
