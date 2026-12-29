@@ -1,4 +1,4 @@
-# Makazi — Kenya Real Estate Marketplace
+# Makazi | Kenya Real Estate Marketplace
 
 A Kenya-first property marketplace for buyers, tenants, sellers, landlords and agents.
 
@@ -48,7 +48,7 @@ Set `DATABASE_URL` to your PostgreSQL connection string. For hosted databases, u
 
 ### Render API
 - Root directory: repository root
-- Build command: `npm install && npm run build -w @makazi/api && npm run db:generate -w @makazi/api`
+- Build command: `npm install --include=dev && npm run db:generate -w @makazi/api && npm run build -w @makazi/api && npm run db:deploy -w @makazi/api`
 - Start command: `npm run start -w @makazi/api`
 - Set `DATABASE_URL`, `JWT_SECRET`, `CLIENT_ORIGIN`, `NODE_ENV=production`.
 - Configure a persistent database and HTTPS frontend origin.

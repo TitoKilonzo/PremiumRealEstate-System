@@ -2,7 +2,8 @@ import {useEffect,useMemo,useState} from 'react';
 import {Link,Routes,Route,useNavigate,useParams,useLocation} from 'react-router-dom';
 import {Search,MapPin,Heart,ArrowUpRight,Menu,X,Home,KeyRound,Building2,BedDouble,Bath,Maximize2,SlidersHorizontal,ChevronDown,Plus,LayoutDashboard,LogIn,UserPlus,ArrowLeft,CheckCircle2,Phone,Mail,ShieldCheck} from 'lucide-react';
 import {properties,Property} from './data';
-const API=import.meta.env.VITE_API_URL||'';
+import {apiBase} from './apiBase';
+const API=apiBase(import.meta.env.VITE_API_URL);
 type User={id:string;fullName:string;email:string;roles:string[]};
 const storedUser=():User|null=>{try{return JSON.parse(localStorage.getItem('makazi_user')||'null')}catch{return null}};
 // The session itself lives in an HttpOnly cookie that scripts cannot read; only display details are stored here.
