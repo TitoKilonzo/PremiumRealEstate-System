@@ -2,7 +2,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, u
 import { useLocation } from 'react-router-dom';
 import { io, Socket } from 'socket.io-client';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
-import { API, api, storedUser } from './api';
+import { API, SOCKET_URL, api, storedUser } from './api';
 
 type Peer = { id: string; fullName: string };
 type Call = { id: string; peer: Peer; video: boolean; stage: 'incoming' | 'outgoing' | 'connecting' | 'live'; offer?: RTCSessionDescriptionInit };
@@ -39,7 +39,14 @@ export function Realtime({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!userId || !API) return;
-    const s = io(API.replace(/\/api$/, '') || window.location.origin, { path: '/api/socket.io', withCredentials: true });
+    const s = io(SOCKET_URL, {
+      path: '/api/socket.io',
+      // A fresh ticket for every connection and reconnection.
+      auth: done => { api<{ ticket: string }>('/socket-ticket').then(done).catch(() => done({})); },
+    });
+    let retry: ReturnType<typeof setTimeout>;
+    // A refused connection is not retried automatically (e.g. the server was still waking up).
+    s.on('connect_error', () => { if (!s.active && storedUser()) retry = setTimeout(() => s.connect(), 5000); });
     const isCurrent = (callId: string) => callRef.current?.id === callId;
     s.on('call:start', ({ callId, from, video, offer }) => {
       if (callRef.current) { s.emit('call:end', { to: from.id, callId }); return; } // busy
@@ -59,7 +66,7 @@ export function Realtime({ children }: { children: ReactNode }) {
     s.on('call:end', ({ callId }) => { if (isCurrent(callId)) finish('Call ended'); });
     s.on('call:taken', ({ callId }) => { if (isCurrent(callId) && callRef.current?.stage === 'incoming') finish(); });
     setSocket(s);
-    return () => { s.disconnect(); setSocket(null); finish(); };
+    return () => { clearTimeout(retry); s.disconnect(); setSocket(null); finish(); };
   }, [userId, finish]);
 
   useEffect(() => {

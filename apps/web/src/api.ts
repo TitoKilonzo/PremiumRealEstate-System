@@ -1,6 +1,8 @@
 import { apiBase } from './apiBase';
 
 export const API = apiBase(import.meta.env.VITE_API_URL);
+// The live socket cannot go through the frontend host's proxy, so it needs the API's own address.
+export const SOCKET_URL = (import.meta.env.VITE_SOCKET_URL || API).trim().replace(/\/+$/, '').replace(/\/api$/, '') || window.location.origin;
 export type User = { id: string; fullName: string; email: string; roles: string[]; phone?: string | null };
 export const money = (n: number) => 'KES ' + new Intl.NumberFormat('en-KE', { maximumFractionDigits: 0 }).format(n);
 export const storedUser = (): User | null => { try { return JSON.parse(localStorage.getItem('makazi_user') || 'null'); } catch { return null; } };

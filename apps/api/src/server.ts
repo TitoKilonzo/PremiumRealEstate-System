@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import { Prisma, Role, PropertyStatus, PropertyType, ListingType } from '@prisma/client';
 import { z } from 'zod';
-import { prisma, port, origins, SESSION_COOKIE, cookieOptions, limiter, handle, auth, allow, startSession, publicUser, pagination } from './context.js';
+import { prisma, port, origins, SESSION_COOKIE, cookieOptions, limiter, handle, auth, allow, startSession, socketTicket, publicUser, pagination } from './context.js';
 import { dashboard } from './routes/dashboard.js';
 import { chat } from './routes/chat.js';
 import { startRealtime, disconnectUser } from './realtime.js';
@@ -17,7 +17,7 @@ app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
 // ---------- Middleware ----------
 app.use(helmet());
 app.use(cors({ origin: origins, credentials: true }));
-app.use('/api', limiter(300, 15));
+app.use('/api', limiter(2000, 15));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 
@@ -52,7 +52,7 @@ const registerSchema = z.object({
   role: z.enum(['BUYER', 'TENANT', 'SELLER', 'LANDLORD', 'AGENT']).default('BUYER'),
 });
 
-app.post('/api/auth/register', limiter(10, 60), handle(async (req, res) => {
+app.post('/api/auth/register', limiter(30, 60), handle(async (req, res) => {
   const { password, role, ...data } = registerSchema.parse(req.body);
   if (await prisma.user.findUnique({ where: { email: data.email }, select: { id: true } }))
     return res.status(409).json({ error: 'An account with this email already exists' });
@@ -67,7 +67,7 @@ app.post('/api/auth/register', limiter(10, 60), handle(async (req, res) => {
 // Compared against when the email is unknown, so response time does not reveal which emails exist.
 const dummyHash = bcrypt.hashSync('not-a-real-password', 12);
 
-app.post('/api/auth/login', limiter(10, 15, { skipSuccessfulRequests: true }), handle(async (req, res) => {
+app.post('/api/auth/login', limiter(10, 15, { skipSuccessfulRequests: true, keyGenerator: req => `${req.ip}|${String(req.body?.email).trim().toLowerCase()}` }), handle(async (req, res) => {
   const data = z.object({ email, password: z.string().min(1).max(200) }).parse(req.body);
   const user = await prisma.user.findUnique({ where: { email: data.email }, include: { roles: true } });
   const valid = await bcrypt.compare(data.password, user?.passwordHash ?? dummyHash);
@@ -83,6 +83,10 @@ app.post('/api/auth/logout', auth, handle(async (req, res) => {
   disconnectUser(req.user!.id);
   res.status(204).end();
 }));
+
+app.get('/api/socket-ticket', auth, (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ticket: socketTicket(req.cookies[SESSION_COOKIE]) });
+});
 
 app.get('/api/me', auth, handle(async (req, res) => {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, include: { roles: true } });

@@ -1,16 +1,13 @@
 import type { Server as HttpServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
 import { z } from 'zod';
-import { prisma, origins, userFromToken, SESSION_COOKIE } from './context.js';
+import { prisma, origins, userFromToken } from './context.js';
 
 let io: Server | undefined;
 const room = (userId: string) => `user:${userId}`;
 
 export const notify = (userIds: string[], event: string, data: unknown) => io?.to(userIds.map(room)).emit(event, data);
 export const disconnectUser = (userId: string) => io?.in(room(userId)).disconnectSockets(true);
-
-const cookie = (header: string | undefined, name: string) =>
-  header?.split(';').map(part => part.trim()).find(part => part.startsWith(name + '='))?.slice(name.length + 1) ?? '';
 
 const base = z.object({ to: z.string().uuid(), callId: z.string().uuid() });
 const description = z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(100_000) });
@@ -24,15 +21,15 @@ const schemas = {
 /** Chat delivery and WebRTC signalling. Audio and video go directly between browsers, never through this server. */
 export function startRealtime(server: HttpServer) {
   io = new Server(server, {
-    path: '/api/socket.io', // under /api so the browser sends the session cookie
-    cors: { origin: origins, credentials: true },
+    path: '/api/socket.io',
+    cors: { origin: origins },
     maxHttpBufferSize: 200_000,
     allowRequest: (req, done) => done(null, !req.headers.origin || origins.includes(req.headers.origin)),
   });
 
   io.use(async (socket, next) => {
     try {
-      const user = await userFromToken(cookie(socket.handshake.headers.cookie, SESSION_COOKIE));
+      const user = await userFromToken(String(socket.handshake.auth?.ticket ?? ''), 'socket');
       if (!user) return next(new Error('Please sign in'));
       socket.data.user = user;
       next();
