@@ -80,3 +80,13 @@ Set `DATABASE_URL` to your PostgreSQL connection string. For hosted databases, u
 
 ## Testing
 Run `npm test`. Add integration tests against a disposable PostgreSQL database before production release.
+
+## Dashboard, chat and calls
+The dashboard at `/dashboard` shows features by role. Messages are delivered live over Socket.IO. Voice and video use WebRTC, directly between browsers, and need HTTPS (or localhost).
+
+- Set `TURN_URL`, `TURN_USERNAME` and `TURN_CREDENTIAL` on the API so calls connect on mobile and office networks.
+- Calls ring only while the other person has the site open.
+- Run a single API instance. Scaling out needs the Socket.IO Redis adapter.
+
+### Sample accounts
+Run `npm run db:seed -w @makazi/api`. It creates a seller, buyer, agent, landlord, tenant and admin with the starting password `makazi@123` (`SEED_ADMIN_PASSWORD` sets a different one for the admin). Users change it under Profile & security. Running the seed again keeps their passwords unless `SEED_RESET_PASSWORDS=true`.

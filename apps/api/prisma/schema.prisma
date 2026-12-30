@@ -58,6 +58,9 @@ model User {
   updatedAt    DateTime      @updatedAt
 
   @@index([createdAt])
+  conversationsAsA Conversation[] @relation("ConversationA")
+  conversationsAsB Conversation[] @relation("ConversationB")
+  messages         Message[]
 }
 
 model UserRole {
@@ -204,4 +207,33 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+// One conversation per pair of users; userAId is always the smaller id.
+model Conversation {
+  id            String    @id @default(uuid())
+  userAId       String
+  userBId       String
+  lastMessageAt DateTime  @default(now())
+  userA         User      @relation("ConversationA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB         User      @relation("ConversationB", fields: [userBId], references: [id], onDelete: Cascade)
+  messages      Message[]
+
+  @@unique([userAId, userBId])
+  @@index([userAId, lastMessageAt])
+  @@index([userBId, lastMessageAt])
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  senderId       String
+  body           String
+  createdAt      DateTime     @default(now())
+  readAt         DateTime?
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([conversationId, readAt])
 }

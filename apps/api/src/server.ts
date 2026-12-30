@@ -1,35 +1,22 @@
-import 'dotenv/config';
-import express, { Request, Response, NextFunction, RequestHandler } from 'express';
+import { createServer } from 'node:http';
+import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { Prisma, PrismaClient, Role, PropertyStatus, PropertyType, ListingType } from '@prisma/client';
+import { Prisma, Role, PropertyStatus, PropertyType, ListingType } from '@prisma/client';
 import { z } from 'zod';
-
-// ---------- Configuration ----------
-const isProduction = process.env.NODE_ENV === 'production';
-const port = Number(process.env.PORT || 4000);
-if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set. Copy apps/api/.env.example to apps/api/.env');
-const secret = process.env.JWT_SECRET ?? '';
-if (secret.length < 32) throw new Error('JWT_SECRET must contain at least 32 characters');
-if (isProduction && secret.startsWith('replace-with')) throw new Error('Replace the example JWT_SECRET before running in production');
-const origins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map(x => x.trim().replace(/\/$/, ''));
-const sameSite = z.enum(['lax', 'strict', 'none']).parse(process.env.COOKIE_SAMESITE || 'lax');
-const SESSION_COOKIE = 'makazi_session';
-const cookieOptions = { httpOnly: true, secure: isProduction || sameSite === 'none', sameSite, path: '/api' } as const;
+import { prisma, port, origins, SESSION_COOKIE, cookieOptions, limiter, handle, auth, allow, startSession, publicUser, pagination } from './context.js';
+import { dashboard } from './routes/dashboard.js';
+import { chat } from './routes/chat.js';
+import { startRealtime, disconnectUser } from './realtime.js';
 
 const app = express();
-const prisma = new PrismaClient();
 app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
 
 // ---------- Middleware ----------
 app.use(helmet());
 app.use(cors({ origin: origins, credentials: true }));
-const limiter = (limit: number, windowMinutes: number, extra: { skipSuccessfulRequests?: boolean } = {}) =>
-  rateLimit({ windowMs: windowMinutes * 60 * 1000, limit, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts. Please try again later.' }, ...extra });
 app.use('/api', limiter(300, 15));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
@@ -41,44 +28,6 @@ app.use('/api', (req, res, next) => {
   const origin = req.get('origin');
   if (req.get('x-requested-with') !== 'makazi' || (origin && !origins.includes(origin))) return res.status(403).json({ error: 'Request blocked' });
   next();
-});
-
-// ---------- Helpers ----------
-type AuthRequest = Request & { user?: { id: string; roles: Role[] } };
-
-/** Express 4 does not catch rejected promises, so every async handler goes through this. */
-const handle = (fn: (req: AuthRequest, res: Response, next: NextFunction) => Promise<unknown>): RequestHandler =>
-  (req, res, next) => { fn(req as AuthRequest, res, next).catch(next); };
-
-// Roles and tokenVersion are read from the database so logout and role changes apply immediately.
-const auth = handle(async (req, res, next) => {
-  const expired = () => res.status(401).json({ error: 'Please sign in' });
-  let payload: { id: string; v: number };
-  try { payload = jwt.verify(req.cookies?.[SESSION_COOKIE] ?? '', secret, { algorithms: ['HS256'] }) as typeof payload; }
-  catch { return expired(); }
-  const user = await prisma.user.findUnique({ where: { id: payload.id }, select: { id: true, tokenVersion: true, roles: { select: { role: true } } } });
-  if (!user || user.tokenVersion !== payload.v) return expired();
-  req.user = { id: user.id, roles: user.roles.map(r => r.role) };
-  next();
-});
-
-const allow = (...roles: Role[]): RequestHandler => (req: AuthRequest, res, next) => {
-  if (!req.user || !roles.some(r => req.user!.roles.includes(r))) return res.status(403).json({ error: 'Your account type cannot do this' });
-  next();
-};
-
-function startSession(res: Response, user: { id: string; tokenVersion: number }) {
-  const token = jwt.sign({ id: user.id, v: user.tokenVersion }, secret, { algorithm: 'HS256', expiresIn: (process.env.JWT_EXPIRES_IN || '1d') as jwt.SignOptions['expiresIn'] });
-  const { exp } = jwt.decode(token) as { exp: number };
-  res.cookie(SESSION_COOKIE, token, { ...cookieOptions, expires: new Date(exp * 1000) });
-}
-
-const publicUser = (u: { id: string; fullName: string; email: string; roles: { role: Role }[] }) =>
-  ({ id: u.id, fullName: u.fullName, email: u.email, roles: u.roles.map(r => r.role) });
-
-const pagination = z.object({
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-  limit: z.coerce.number().int().min(1).max(24).default(12),
 });
 
 // ---------- Health ----------
@@ -131,6 +80,7 @@ app.post('/api/auth/login', limiter(10, 15, { skipSuccessfulRequests: true }), h
 app.post('/api/auth/logout', auth, handle(async (req, res) => {
   await prisma.user.update({ where: { id: req.user!.id }, data: { tokenVersion: { increment: 1 } } });
   res.clearCookie(SESSION_COOKIE, cookieOptions);
+  disconnectUser(req.user!.id);
   res.status(204).end();
 }));
 
@@ -267,6 +217,9 @@ app.post('/api/inquiries', auth, limiter(20, 60), handle(async (req, res) => {
   res.status(201).json({ item });
 }));
 
+app.use('/api', dashboard);
+app.use('/api', chat);
+
 // ---------- Errors ----------
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -281,6 +234,8 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: 'An unexpected error occurred' });
 });
 
-const server = app.listen(port, () => console.log(`Makazi API listening on ${port}`));
+const server = createServer(app);
+const io = startRealtime(server);
+server.listen(port, () => console.log(`Makazi API listening on ${port}`));
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
-  process.on(signal, () => server.close(() => { prisma.$disconnect().finally(() => process.exit(0)); }));
+  process.on(signal, () => io.close(() => { prisma.$disconnect().finally(() => process.exit(0)); }));
