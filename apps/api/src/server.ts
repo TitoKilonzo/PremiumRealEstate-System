@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import { Prisma, Role, PropertyStatus, PropertyType, ListingType } from '@prisma/client';
 import { z } from 'zod';
-import { prisma, port, origins, SESSION_COOKIE, cookieOptions, limiter, handle, auth, allow, startSession, socketTicket, publicUser, pagination } from './context.js';
+import { prisma, port, origins, SESSION_COOKIE, cookieOptions, limiter, handle, auth, allow, startSession, socketTicket, IDLE_MINUTES, MAX_SESSION_SECONDS, publicUser, pagination } from './context.js';
 import { dashboard } from './routes/dashboard.js';
 import { chat } from './routes/chat.js';
 import { startRealtime, disconnectUser } from './realtime.js';
@@ -60,7 +60,6 @@ app.post('/api/auth/register', limiter(30, 60), handle(async (req, res) => {
     data: { ...data, passwordHash: await bcrypt.hash(password, 12), roles: { create: [{ role }] } },
     include: { roles: true },
   });
-  startSession(res, user);
   res.status(201).json({ user: publicUser(user) });
 }));
 
@@ -76,6 +75,21 @@ app.post('/api/auth/login', limiter(10, 15, { skipSuccessfulRequests: true, keyG
   res.json({ user: publicUser(user) });
 }));
 
+// Keeps an active user signed in. Not called while the user is idle.
+app.post('/api/auth/refresh', auth, handle(async (req, res) => {
+  const { id, startedAt } = req.user!;
+  if (Date.now() / 1000 - startedAt >= MAX_SESSION_SECONDS) return res.status(401).json({ error: 'Please sign in' });
+  const user = await prisma.user.findUniqueOrThrow({ where: { id }, select: { id: true, tokenVersion: true } });
+  startSession(res, user, startedAt);
+  res.status(204).end();
+}));
+
+// Signs out this browser only (used by the inactivity timer). Works even if the session already expired.
+app.post('/api/auth/end', (_req, res) => {
+  res.clearCookie(SESSION_COOKIE, cookieOptions);
+  res.status(204).end();
+});
+
 // Signs the user out everywhere by invalidating every token issued so far.
 app.post('/api/auth/logout', auth, handle(async (req, res) => {
   await prisma.user.update({ where: { id: req.user!.id }, data: { tokenVersion: { increment: 1 } } });
@@ -90,7 +104,7 @@ app.get('/api/socket-ticket', auth, (req, res) => {
 
 app.get('/api/me', auth, handle(async (req, res) => {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, include: { roles: true } });
-  res.json({ user: { ...publicUser(user), phone: user.phone } });
+  res.json({ user: { ...publicUser(user), phone: user.phone }, idleMinutes: IDLE_MINUTES });
 }));
 
 // ---------- Properties ----------

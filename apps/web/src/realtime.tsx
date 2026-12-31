@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { io, Socket } from 'socket.io-client';
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
 import { API, SOCKET_URL, api, storedUser } from './api';
+import { useIdleLogout } from './idle';
 
 type Peer = { id: string; fullName: string };
 type Call = { id: string; peer: Peer; video: boolean; stage: 'incoming' | 'outgoing' | 'connecting' | 'live'; offer?: RTCSessionDescriptionInit };
@@ -26,6 +27,8 @@ export function Realtime({ children }: { children: ReactNode }) {
   const pc = useRef<RTCPeerConnection | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const pending = useRef<RTCIceCandidateInit[]>([]);
+
+  const idle = useIdleLogout(userId, !!call && call.stage !== 'incoming', socket);
 
   const update = (next: Call | null) => { callRef.current = next; setCall(next); };
   const finish = useCallback((message = '') => {
@@ -134,6 +137,15 @@ export function Realtime({ children }: { children: ReactNode }) {
   return (
     <Context.Provider value={{ socket, startCall }}>
       {children}
+      {idle.secondsLeft !== null && (
+        <div className="idle-overlay" role="alertdialog" aria-label="Inactivity warning">
+          <div>
+            <h2>Are you still there?</h2>
+            <p>You will be signed out in <strong>{idle.secondsLeft}</strong> seconds.</p>
+            <button className="btn btn-dark" onClick={idle.stay} autoFocus>Stay signed in</button>
+          </div>
+        </div>
+      )}
       {notice && <div className="toast" role="status">{notice}</div>}
       {call && (
         <div className="call-overlay" role="dialog" aria-label={`Call with ${call.peer.fullName}`}>

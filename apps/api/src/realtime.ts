@@ -44,8 +44,18 @@ export function startRealtime(server: HttpServer) {
     let starts = 0;
     const resetEvents = setInterval(() => { events = 0; }, 10_000);
     const resetStarts = setInterval(() => { starts = 0; }, 60_000);
-    const expiry = setTimeout(() => socket.disconnect(true), Math.max(0, me.expiresAt - Date.now()));
+    let expiry = setTimeout(() => socket.disconnect(true), Math.max(0, me.expiresAt - Date.now()));
     socket.join(room(me.id));
+
+    // The browser sends a new ticket after renewing its session, so an active user stays connected.
+    socket.on('session:extend', async (ticket: unknown) => {
+      try {
+        const user = await userFromToken(String(ticket), 'socket');
+        if (user?.id !== me.id) return;
+        clearTimeout(expiry);
+        expiry = setTimeout(() => socket.disconnect(true), Math.max(0, user.expiresAt - Date.now()));
+      } catch (e) { console.error(e); }
+    });
 
     for (const [event, schema] of Object.entries(schemas)) {
       socket.on(event, async (payload: unknown, ack?: (r: { error?: string }) => void) => {

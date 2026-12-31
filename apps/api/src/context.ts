@@ -22,7 +22,7 @@ export const prisma = new PrismaClient();
 export const limiter = (limit: number, windowMinutes: number, extra: { skipSuccessfulRequests?: boolean; keyGenerator?: (req: Request) => string } = {}) =>
   rateLimit({ windowMs: windowMinutes * 60 * 1000, limit, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts. Please try again later.' }, ...extra });
 // ---------- Helpers ----------
-export type AuthRequest = Request & { user?: { id: string; roles: Role[] } };
+export type AuthRequest = Request & { user?: { id: string; roles: Role[]; startedAt: number } };
 
 /** Express 4 does not catch rejected promises, so every async handler goes through this. */
 export const handle = (fn: (req: AuthRequest, res: Response, next: NextFunction) => Promise<unknown>): RequestHandler =>
@@ -30,14 +30,14 @@ export const handle = (fn: (req: AuthRequest, res: Response, next: NextFunction)
 
 /** Returns the signed-in user for a session token, or null. Used by HTTP requests and sockets. */
 export async function userFromToken(token: string, use?: 'socket') {
-  let payload: { id: string; v: number; exp: number; use?: string; sx?: number };
+  let payload: { id: string; v: number; exp: number; iat: number; use?: string; sx?: number; st?: number };
   try { payload = jwt.verify(token, secret, { algorithms: ['HS256'] }) as typeof payload; }
   catch { return null; }
   if (payload.use !== use) return null; // a socket ticket is not a session, and the reverse
   // Roles and tokenVersion are read from the database so logout and role changes apply immediately.
   const user = await prisma.user.findUnique({ where: { id: payload.id }, select: { id: true, fullName: true, tokenVersion: true, roles: { select: { role: true } } } });
   if (!user || user.tokenVersion !== payload.v) return null;
-  return { id: user.id, fullName: user.fullName, roles: user.roles.map(r => r.role), expiresAt: (payload.sx ?? payload.exp) * 1000 };
+  return { id: user.id, fullName: user.fullName, roles: user.roles.map(r => r.role), expiresAt: (payload.sx ?? payload.exp) * 1000, startedAt: payload.st ?? payload.iat };
 }
 
 export const auth = handle(async (req, res, next) => {
@@ -61,9 +61,15 @@ export function socketTicket(sessionToken: string) {
   return jwt.sign({ id, v, use: 'socket', sx: exp }, secret, { algorithm: 'HS256', expiresIn: 60 });
 }
 
-export function startSession(res: Response, user: { id: string; tokenVersion: number }) {
-  const token = jwt.sign({ id: user.id, v: user.tokenVersion }, secret, { algorithm: 'HS256', expiresIn: (process.env.JWT_EXPIRES_IN || '1d') as jwt.SignOptions['expiresIn'] });
-  const { exp } = jwt.decode(token) as { exp: number };
+/** Minutes without activity before a user is signed out. */
+export const IDLE_MINUTES = Math.max(2, Number(process.env.SESSION_IDLE_MINUTES) || 15);
+/** However active someone is, they sign in again after this long. */
+export const MAX_SESSION_SECONDS = 12 * 60 * 60;
+
+/** The cookie outlives the idle limit slightly; the browser renews it while the user is active. */
+export function startSession(res: Response, user: { id: string; tokenVersion: number }, startedAt = Math.floor(Date.now() / 1000)) {
+  const exp = Math.min(Math.floor(Date.now() / 1000) + (IDLE_MINUTES + 2) * 60, startedAt + MAX_SESSION_SECONDS);
+  const token = jwt.sign({ id: user.id, v: user.tokenVersion, st: startedAt, exp }, secret, { algorithm: 'HS256' });
   res.cookie(SESSION_COOKIE, token, { ...cookieOptions, expires: new Date(exp * 1000) });
 }
 
