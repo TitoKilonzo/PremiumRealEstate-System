@@ -55,8 +55,12 @@ export function Realtime({ children }: { children: ReactNode }) {
     // A refused connection is not retried automatically (e.g. the server was still waking up).
     s.on('connect_error', () => { if (!s.active && storedUser()) retry = setTimeout(() => s.connect(), 5000); });
     const isCurrent = (callId: string) => callRef.current?.id === callId;
+    // "Online" follows whether the app is on screen, not just open in a background tab.
+    const visibility = () => s.emit('presence:state', document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', visibility);
+    s.on('connect', visibility);
     s.on('call:start', ({ callId, from, video, offer }) => {
-      if (callRef.current) { s.emit('call:end', { to: from.id, callId }); return; } // busy
+      if (callRef.current) { s.emit('call:end', { to: from.id, callId, busy: true }); return; }
       setNotice('');
       update({ id: callId, peer: from, video, offer, stage: 'incoming' });
     });
@@ -74,7 +78,7 @@ export function Realtime({ children }: { children: ReactNode }) {
     s.on('call:taken', ({ callId }) => { if (isCurrent(callId) && callRef.current?.stage === 'incoming') finish(); });
     s.on('message:new', (m: Message) => { if (m.senderId !== userId) play(userId, 'message'); });
     setSocket(s);
-    return () => { clearTimeout(retry); s.disconnect(); setSocket(null); finish(); };
+    return () => { clearTimeout(retry); document.removeEventListener('visibilitychange', visibility); s.disconnect(); setSocket(null); finish(); };
   }, [userId, finish]);
 
   useEffect(() => {
@@ -110,8 +114,10 @@ export function Realtime({ children }: { children: ReactNode }) {
     let conversationId = '';
     api('/conversations', { method: 'POST', body: { userId: peer } }).then(d => { conversationId = d.conversation.id; }).catch(() => {});
     const receive = (m: Message) => { if (m.attachment && m.conversationId === conversationId) setShared(list => [...list, m]); };
+    const removed = ({ id }: { id: string }) => setShared(list => list.filter(m => m.id !== id));
     socket.on('message:new', receive);
-    return () => { socket.off('message:new', receive); };
+    socket.on('message:deleted', removed);
+    return () => { socket.off('message:new', receive); socket.off('message:deleted', removed); };
   }, [socket, call?.id]);
 
   async function share(files: File[]) {
@@ -172,11 +178,6 @@ export function Realtime({ children }: { children: ReactNode }) {
   function hangUp() {
     const current = callRef.current;
     if (current) socket?.emit('call:end', { to: current.peer.id, callId: current.id });
-    // Leave a note in the chat if the call was never answered.
-    if (current?.stage === 'outgoing')
-      api('/conversations', { method: 'POST', body: { userId: current.peer.id } })
-        .then(d => api(`/conversations/${d.conversation.id}/messages`, { method: 'POST', body: { body: `📞 Missed ${current.video ? 'video' : 'voice'} call` } }))
-        .catch(() => {});
     finish();
   }
 

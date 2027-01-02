@@ -64,3 +64,19 @@ audio.media{width:240px}
 .tone{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.tone .filter{flex:1;min-width:180px}
 .call-box{max-height:100%;overflow-y:auto}
 .call-files{max-height:28vh;overflow-y:auto;display:grid;justify-items:center;gap:10px;margin-bottom:14px}.call-files .media{max-height:140px}
+
+/* Keep "Log out" on screen: phone toolbars cover the bottom of 100vh. */
+.sidebar{height:100dvh;padding-bottom:calc(22px + env(safe-area-inset-bottom))}
+.sidebar>*{flex-shrink:0}.sidebar nav{flex:1 1 0;min-height:140px;overflow-y:auto;flex-wrap:nowrap}.sidebar nav a{flex-shrink:0}
+@media(max-width:850px){.sidebar{top:0;bottom:auto}}
+.day{align-self:center;background:#fff;border:1px solid #E5F1F8;border-radius:20px;padding:2px 12px;font-size:12px;color:#526458}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#16a34a;margin-left:6px}
+.bubble{position:relative;padding-right:30px;min-width:120px}
+.more{position:absolute;top:4px;right:4px;border:0;border-radius:50%;background:#ffffffb8;color:#526458;width:24px;height:24px;display:grid;place-items:center;cursor:pointer;padding:0}
+.menu-pop{display:grid;margin-top:6px;background:#fff;border:1px solid #D8EAF5;border-radius:8px;overflow:hidden;white-space:normal}
+.menu-pop button{border:0;background:none;text-align:left;padding:10px 12px;cursor:pointer;font-size:14px}.menu-pop button:hover{background:#EAF7FE}
+.bubble.gone>span{color:#6c776f;font-style:italic}
+button.call-log{display:flex;flex-shrink:0;align-items:center;gap:10px;border:0;text-align:left;font:inherit;cursor:pointer;color:#123047;padding-right:14px}
+.missed,.dash-main .muted.missed,.row p.missed{color:#E11D48}
+.call-row{flex-wrap:nowrap}.call-row>div{min-width:0}.call-tools{display:flex;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:520px){.call-row{flex-wrap:wrap}.call-row>div{min-width:60%}.call-tools{width:100%}}

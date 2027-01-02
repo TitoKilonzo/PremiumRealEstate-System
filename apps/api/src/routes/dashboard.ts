@@ -4,6 +4,7 @@ import { InquiryStatus, PropertyStatus, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma, handle, auth, allow, limiter, pagination, publicUser, startSession } from '../context.js';
 import { disconnectUser } from '../realtime.js';
+import { unreadMessages, missedCalls } from '../visibility.js';
 
 export const dashboard = Router();
 
@@ -12,16 +13,17 @@ const paged = <T>(items: T[], total: number, page: number, limit: number) => ({ 
 
 dashboard.get('/dashboard/summary', auth, handle(async (req, res) => {
   const me = req.user!.id;
-  const [listings, published, saved, sent, received, unread, reviews] = await prisma.$transaction([
+  const [listings, published, saved, sent, received, unread, reviews, missed] = await prisma.$transaction([
     prisma.property.count({ where: { ownerId: me } }),
     prisma.property.count({ where: { ownerId: me, status: PropertyStatus.PUBLISHED } }),
     prisma.favorite.count({ where: { userId: me } }),
     prisma.inquiry.count({ where: { senderId: me } }),
     prisma.inquiry.count({ where: { property: { ownerId: me }, status: InquiryStatus.NEW } }),
-    prisma.message.count({ where: { readAt: null, senderId: { not: me }, conversation: { OR: [{ userAId: me }, { userBId: me }] } } }),
+    prisma.message.count({ where: unreadMessages(me) }),
     prisma.property.count({ where: { status: PropertyStatus.UNDER_REVIEW } }),
+    prisma.call.count({ where: missedCalls(me) }),
   ]);
-  res.json({ listings, published, saved, sent, received, unread, reviews: req.user!.roles.includes(Role.ADMIN) ? reviews : 0 });
+  res.json({ listings, published, saved, sent, received, unread: unread + missed, missed, reviews: req.user!.roles.includes(Role.ADMIN) ? reviews : 0 });
 }));
 
 dashboard.get('/my/favorites', auth, handle(async (req, res) => {

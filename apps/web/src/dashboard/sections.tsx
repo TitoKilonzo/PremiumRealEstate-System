@@ -167,6 +167,8 @@ export function Profile({ onSaved }: { onSaved: (u: User) => void }) {
   const [form, setForm] = useState({ fullName: storedUser()?.fullName ?? '', phone: '' });
   const [passwords, setPasswords] = useState({ current: '', password: '' });
   const [note, setNote] = useState('');
+  const [showLastSeen, setShowLastSeen] = useState(true);
+  useEffect(() => { api('/privacy').then(d => setShowLastSeen(d.showLastSeen)).catch(() => {}); }, []);
   useEffect(() => { api('/me').then(d => setForm({ fullName: d.user.fullName, phone: d.user.phone ?? '' })).catch(() => {}); }, []);
   return (
     <div className="forms">
@@ -183,6 +185,16 @@ export function Profile({ onSaved }: { onSaved: (u: User) => void }) {
         <label>New password<input type="password" required minLength={10} maxLength={72} autoComplete="new-password" value={passwords.password} onChange={e => setPasswords({ ...passwords, password: e.target.value })} /></label>
         <button className="btn btn-dark">Change password</button>
       </form>
+      <div className="panel">
+        <h2>Privacy</h2>
+        <label>Last seen and online
+          <select value={showLastSeen ? 'chats' : 'nobody'} onChange={e => { const next = e.target.value === 'chats'; api('/privacy', { method: 'PATCH', body: { showLastSeen: next } }).then(() => { setShowLastSeen(next); setNote('Privacy saved'); }).catch(x => setNote(x.message)); }}>
+            <option value="chats">People I chat with</option>
+            <option value="nobody">Nobody</option>
+          </select>
+        </label>
+        <small>If you choose Nobody, you will not see other people's last seen either.</small>
+      </div>
     </div>
   );
 }

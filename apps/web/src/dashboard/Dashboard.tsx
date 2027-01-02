@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Building2, ClipboardCheck, Heart, Home, Inbox, LayoutDashboard, LogOut, Menu, MessageCircle, Music, Plus, Search, Send, UserRound, X } from 'lucide-react';
+import { Building2, ClipboardCheck, Heart, Home, Inbox, LayoutDashboard, LogOut, Menu, MessageCircle, Music, PhoneCall, Plus, Search, Send, UserRound, X } from 'lucide-react';
 import { API, api, storedUser } from '../api';
 import { useRealtime } from '../realtime';
 import ListingForm from '../ListingForm';
 import Messages from './Messages';
 import Sounds from './Sounds';
+import Calls from './Calls';
 import { Browse, Inquiries, Listings, Overview, Profile, Review, Saved } from './sections';
 import { label } from './shared';
 import './dashboard.css';
@@ -24,7 +25,11 @@ export default function Dashboard() {
   // Confirm the session with the server, so an expired login goes back to the sign-in page.
   useEffect(() => { if (API) api('/me').then(d => saveUser(d.user)).catch(() => setUser(storedUser())); }, []);
   useEffect(() => { setOpen(false); if (API) loadSummary(); }, [pathname, loadSummary]);
-  useEffect(() => { socket?.on('message:new', loadSummary); return () => { socket?.off('message:new', loadSummary); }; }, [socket, loadSummary]);
+  useEffect(() => {
+    const events = ['message:new', 'message:deleted', 'call:log'];
+    events.forEach(e => socket?.on(e, loadSummary));
+    return () => { events.forEach(e => socket?.off(e, loadSummary)); };
+  }, [socket, loadSummary]);
 
   if (!user) return <Navigate to="/login" replace />;
 
@@ -39,6 +44,7 @@ export default function Dashboard() {
     ['new', 'Add a property', Plus, isSeller],
     ['received', 'Received inquiries', Inbox, isSeller, summary.received],
     ['messages', 'Messages & calls', MessageCircle, true, summary.unread],
+    ['calls', 'Call history', PhoneCall, true, summary.missed],
     ['review', 'Review listings', ClipboardCheck, isAdmin, summary.reviews],
     ['sounds', 'Sounds & chat look', Music, true],
     ['profile', 'Profile & security', UserRound, true],
@@ -78,6 +84,7 @@ export default function Dashboard() {
           {isSeller && <Route path="new" element={<ListingForm embedded />} />}
           {isSeller && <Route path="received" element={<Inquiries key="received" box="received" onChange={loadSummary} />} />}
           <Route path="messages" element={<Messages me={user.id} onRead={loadSummary} />} />
+          <Route path="calls" element={<Calls me={user.id} onSeen={loadSummary} />} />
           {isAdmin && <Route path="review" element={<Review onChange={loadSummary} />} />}
           <Route path="sounds" element={<Sounds userId={user.id} />} />
           <Route path="profile" element={<Profile onSaved={saveUser} />} />

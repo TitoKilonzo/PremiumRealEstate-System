@@ -1,12 +1,12 @@
 import { API, api } from './api';
 
 export type Attachment = { id: string; name: string; mimeType: string; size: number };
-export type Message = { id: string; conversationId: string; senderId: string; body: string; createdAt: string; attachment?: Attachment | null };
+export type Message = { id: string; conversationId: string; senderId: string; body: string; createdAt: string; deletedAt?: string | null; attachment?: Attachment | null };
 
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const fileUrl = (a: Attachment) => `${API}/attachments/${a.id}`;
 export const fileSize = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
-export const preview = (m: Message | null) => !m ? 'No messages yet' : m.body || (m.attachment ? '📎 ' + m.attachment.name : '');
+export const preview = (m: Message | null) => !m ? 'No messages yet' : m.deletedAt ? '🚫 This message was deleted' : m.body || (m.attachment ? '📎 ' + m.attachment.name : '');
 
 /** Shrinks large photos before upload, which saves data on mobile connections. */
 export async function compress(file: File): Promise<File> {

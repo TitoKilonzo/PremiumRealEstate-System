@@ -2,9 +2,9 @@ import type { Server as HttpServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
 import { z } from 'zod';
 import { prisma, origins, userFromToken } from './context.js';
+import { room, usePresenceServer, presenceChanged } from './presence.js';
 
 let io: Server | undefined;
-const room = (userId: string) => `user:${userId}`;
 
 export const notify = (userIds: string[], event: string, data: unknown) => io?.to(userIds.map(room)).emit(event, data);
 export const disconnectUser = (userId: string) => io?.in(room(userId)).disconnectSockets(true);
@@ -15,7 +15,7 @@ const schemas = {
   'call:start': base.extend({ video: z.boolean(), offer: description }),
   'call:answer': base.extend({ answer: description }),
   'call:ice': base.extend({ candidate: z.object({ candidate: z.string().max(2000), sdpMid: z.string().max(50).nullish(), sdpMLineIndex: z.number().int().nullish(), usernameFragment: z.string().max(100).nullish() }) }),
-  'call:end': base,
+  'call:end': base.extend({ busy: z.boolean().optional() }),
 };
 
 /** Chat delivery and WebRTC signalling. Audio and video go directly between browsers, never through this server. */
@@ -26,6 +26,8 @@ export function startRealtime(server: HttpServer) {
     maxHttpBufferSize: 200_000,
     allowRequest: (req, done) => done(null, !req.headers.origin || origins.includes(req.headers.origin)),
   });
+
+  usePresenceServer(io);
 
   io.use(async (socket, next) => {
     try {
@@ -46,6 +48,30 @@ export function startRealtime(server: HttpServer) {
     const resetStarts = setInterval(() => { starts = 0; }, 60_000);
     let expiry = setTimeout(() => socket.disconnect(true), Math.max(0, me.expiresAt - Date.now()));
     socket.join(room(me.id));
+    socket.data.visible = true;
+    const presence = () => presenceChanged(me.id).catch(e => console.error(e));
+    presence();
+    socket.on('presence:state', (visible: unknown) => {
+      if (socket.data.visible === !!visible || ++events > 300) return;
+      socket.data.visible = !!visible;
+      presence();
+    });
+
+    // Both people's screens refresh their call history.
+    const logged = (other: string) => io!.to([room(me.id), room(other)]).emit('call:log', {});
+    const startCallLog = async (id: string, to: string, video: boolean, missed: boolean) => {
+      const [userAId, userBId] = [me.id, to].sort();
+      const chat = await prisma.conversation.update({ where: { userAId_userBId: { userAId, userBId } }, data: { lastMessageAt: new Date() } });
+      await prisma.call.create({ data: { id, conversationId: chat.id, callerId: me.id, calleeId: to, video, endedAt: missed ? new Date() : null } });
+      logged(to);
+    };
+    const endCallLog = async (id: string, other: string, busy = false) => {
+      const call = await prisma.call.findFirst({ where: { id, endedAt: null, OR: [{ callerId: me.id }, { calleeId: me.id }] } });
+      if (!call) return;
+      const declined = !call.answeredAt && call.calleeId === me.id && !busy;
+      await prisma.call.update({ where: { id }, data: { endedAt: new Date(), declined, seenAt: declined ? new Date() : null } });
+      logged(other);
+    };
 
     // The browser sends a new ticket after renewing its session, so an active user stays connected.
     socket.on('session:extend', async (ticket: unknown) => {
@@ -73,13 +99,18 @@ export function startRealtime(server: HttpServer) {
           }
           if (event === 'call:start') {
             if (++starts > 10) return reply('Too many calls. Wait a minute.');
-            if (!(await io!.in(room(to)).fetchSockets()).length) return reply('They are offline. Send a message instead.');
+            const reachable = (await io!.in(room(to)).fetchSockets()).length > 0;
+            await startCallLog(data.callId, to, data.video as boolean, !reachable);
+            if (!reachable) return reply('They are offline. They will see a missed call.');
             calls.set(data.callId, to);
           } else if (event === 'call:answer') {
             calls.set(data.callId, to);
+            await prisma.call.updateMany({ where: { id: data.callId, calleeId: me.id, callerId: to, answeredAt: null, endedAt: null }, data: { answeredAt: new Date() } });
+            logged(to);
             socket.to(room(me.id)).emit('call:taken', { callId: data.callId }); // stop ringing my other tabs
           } else if (event === 'call:end') {
             calls.delete(data.callId);
+            await endCallLog(data.callId, to, data.busy as boolean | undefined);
             socket.to(room(me.id)).emit('call:taken', { callId: data.callId });
           }
           io!.to(room(to)).emit(event, { ...data, from: { id: me.id, fullName: me.fullName } });
@@ -90,7 +121,11 @@ export function startRealtime(server: HttpServer) {
 
     socket.on('disconnect', () => {
       clearInterval(resetEvents); clearInterval(resetStarts); clearTimeout(expiry);
-      for (const [callId, other] of calls) io!.to(room(other)).emit('call:end', { callId, from: { id: me.id, fullName: me.fullName } });
+      for (const [callId, other] of calls) {
+        io!.to(room(other)).emit('call:end', { callId, from: { id: me.id, fullName: me.fullName } });
+        endCallLog(callId, other).catch(e => console.error(e));
+      }
+      presence();
     });
   });
 

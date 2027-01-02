@@ -1,6 +1,6 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { ArrowLeft, Mic, Paperclip, Phone, Send, Square, Video, X } from 'lucide-react';
+import { ArrowLeft, Ban, ChevronDown, Mic, Paperclip, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Send, Square, Video, X } from 'lucide-react';
 import { api } from '../api';
 import { useRealtime } from '../realtime';
 import { label } from './shared';
@@ -8,12 +8,15 @@ import AttachmentView from '../Attachment';
 import Spinner from '../Spinner';
 import { MAX_FILE_BYTES, Message, fileSize, preview, sendFile } from '../files';
 import { loadSettings } from '../sounds';
+import { CallRecord, callLabel, isMissed } from '../calls';
+import { dayLabel, lastSeen, timeOnly } from '../time';
 
-type Person = { id: string; fullName: string; roles: string[] };
-type Conversation = { id: string; other: Person; last: Message | null; unread: number };
+type Presence = { online?: boolean; lastSeenAt?: string | null };
+type Person = { id: string; fullName: string; roles: string[] } & Presence;
+type Conversation = { id: string; other: Person; last: Message | null; lastCall?: CallRecord | null; unread: number };
 
-const time = (v: string) => new Date(v).toLocaleString('en-KE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const add = (list: Message[], m: Message) => list.some(x => x.id === m.id) ? list : [...list, m];
+const merge = (a: CallRecord[], b: CallRecord[]) => [...new Map([...a, ...b].map(c => [c.id, c])).values()];
 
 export default function Messages({ me, onRead }: { me: string; onRead: () => void }) {
   const { socket, startCall } = useRealtime();
@@ -21,6 +24,9 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [open, setOpen] = useState<Conversation | null>(start);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [calls, setCalls] = useState<CallRecord[]>([]);
+  const [presence, setPresence] = useState<Record<string, Presence>>({});
+  const [menu, setMenu] = useState('');
   const [more, setMore] = useState(false);
   const [text, setText] = useState('');
   const [search, setSearch] = useState('');
@@ -36,15 +42,22 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
   const end = useRef<HTMLDivElement>(null);
 
   const fail = (e: Error) => setError(e.message);
-  const refresh = useCallback(() => api(`/conversations?limit=24&page=${page}`).then(d => setConversations(d.items)).catch(fail), [page]);
+  const refresh = useCallback(() => api(`/conversations?limit=24&page=${page}`).then(d => {
+    setConversations(d.items);
+    setPresence(p => ({ ...p, ...Object.fromEntries(d.items.map((c: Conversation) => [c.other.id, c.other])) }));
+  }).catch(fail), [page]);
   const markRead = useCallback((id: string) => api(`/conversations/${id}/read`, { method: 'POST' }).then(() => { refresh(); onRead(); }).catch(fail), [refresh, onRead]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
   useEffect(() => {
     if (!open) return;
-    setMessages([]); setError(''); setFiles([]); stopRecording(false);
-    api(`/conversations/${open.id}/messages`).then(d => { if (openId.current === open.id) { setMessages(d.items); setMore(d.more); markRead(open.id); } }).catch(fail);
+    setMessages([]); setCalls([]); setMenu(''); setError(''); setFiles([]); stopRecording(false);
+    api(`/conversations/${open.id}/messages`).then(d => {
+      if (openId.current !== open.id) return;
+      setMessages(d.items); setCalls(d.calls); setMore(d.more); markRead(open.id);
+      setPresence(p => ({ ...p, [open.other.id]: d.presence }));
+    }).catch(fail);
   }, [open?.id]);
 
   useEffect(() => {
@@ -54,13 +67,34 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
       else { refresh(); onRead(); }
     };
     // Fetch anything that arrived while the connection was down.
-    const resync = () => { refresh(); if (openId.current) api(`/conversations/${openId.current}/messages`).then(d => setMessages(d.items)).catch(fail); };
+    const resync = () => {
+      refresh();
+      const id = openId.current;
+      if (id) api(`/conversations/${id}/messages`).then(d => { if (openId.current === id) { setMessages(d.items); setCalls(d.calls); setMore(d.more); } }).catch(fail);
+    };
+    const seen = ({ userId, ...p }: Presence & { userId: string }) => setPresence(all => ({ ...all, [userId]: p }));
+    const removed = ({ id, everyone }: { id: string; everyone: boolean }) => {
+      setMessages(list => everyone ? list.map(m => m.id === id ? { ...m, body: '', attachment: null, deletedAt: new Date().toISOString() } : m) : list.filter(m => m.id !== id));
+      refresh(); onRead();
+    };
+    const logged = () => {
+      const id = openId.current;
+      if (!id) { refresh(); onRead(); return; }
+      api(`/conversations/${id}/messages`).then(d => { if (openId.current === id) { setCalls(list => merge(list, d.calls)); markRead(id); } }).catch(fail);
+    };
+    socket.on('presence', seen);
+    socket.on('message:deleted', removed);
+    socket.on('call:log', logged);
     socket.on('message:new', receive);
     socket.on('connect', resync);
-    return () => { socket.off('message:new', receive); socket.off('connect', resync); };
+    return () => { socket.off('message:new', receive); socket.off('connect', resync); socket.off('presence', seen); socket.off('message:deleted', removed); socket.off('call:log', logged); };
   }, [socket, me, markRead, refresh, onRead]);
 
-  const newestId = messages[messages.length - 1]?.id;
+  const timeline = [
+    ...messages.map(m => ({ at: m.createdAt, id: m.id, message: m, call: undefined })),
+    ...calls.map(c => ({ at: c.startedAt, id: c.id, message: undefined, call: c })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const newestId = timeline[timeline.length - 1]?.id;
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [newestId]);
 
   useEffect(() => {
@@ -136,7 +170,12 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
     catch (x) { setText(body); fail(x as Error); }
   }
 
-  const older = () => open && api(`/conversations/${open.id}/messages?before=${messages[0].createdAt}`).then(d => { setMessages(list => [...d.items, ...list]); setMore(d.more); }).catch(fail);
+  const older = () => open && api(`/conversations/${open.id}/messages?before=${messages[0].createdAt}`).then(d => { setMessages(list => [...d.items, ...list]); setCalls(list => merge(d.calls, list)); setMore(d.more); }).catch(fail);
+  function remove(id: string, scope: 'me' | 'everyone') {
+    setMenu('');
+    api(`/messages/${id}?for=${scope}`, { method: 'DELETE' }).catch(fail);
+  }
+  const summary = (c: Conversation) => c.lastCall && (!c.last || c.lastCall.startedAt > c.last.createdAt) ? '📞 ' + callLabel(c.lastCall, me) : preview(c.last);
   const startWith = (userId: string) => userId && api('/conversations', { method: 'POST', body: { userId } }).then(d => { setOpen(d.conversation); setSearch(''); }).catch(fail);
 
   return (
@@ -149,7 +188,7 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
         </select>
         {conversations.map(c => (
           <button key={c.id} className={c.id === open?.id ? 'thread active' : 'thread'} onClick={() => setOpen(c)}>
-            <span><b>{c.other.fullName}</b><small>{preview(c.last)}</small></span>
+            <span><b>{c.other.fullName}{presence[c.other.id]?.online && <i className="dot" title="online" />}</b><small>{summary(c)}</small></span>
             {c.unread > 0 && <em>{c.unread}</em>}
           </button>
         ))}
@@ -161,13 +200,37 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
           <>
             <header>
               <button className="icon back" onClick={() => setOpen(null)} aria-label="Back to chats"><ArrowLeft /></button>
-              <div><b>{open.other.fullName}</b><small>{open.other.roles.map(label).join(', ')}</small></div>
+              <div><b>{open.other.fullName}</b><small>{lastSeen(presence[open.other.id]) || open.other.roles.map(label).join(', ')}</small></div>
               <button className="icon" onClick={() => startCall(open.other, false)} aria-label="Voice call"><Phone /></button>
               <button className="icon" onClick={() => startCall(open.other, true)} aria-label="Video call"><Video /></button>
             </header>
             <div className={'bubbles wall-' + loadSettings(me).wallpaper}>
               {more && <button className="btn btn-outline" onClick={older}>Load older messages</button>}
-              {messages.map(m => <div key={m.id} className={m.senderId === me ? 'bubble mine' : 'bubble'}>{m.attachment && <AttachmentView file={m.attachment} />}{m.body}<small>{time(m.createdAt)}</small></div>)}
+              {timeline.map(({ at, id, message: m, call: c }, i) => (
+                <Fragment key={id}>
+                  {(i === 0 || dayLabel(timeline[i - 1].at) !== dayLabel(at)) && <div className="day">{dayLabel(at)}</div>}
+                  {m && (
+                    <div className={'bubble' + (m.senderId === me ? ' mine' : '') + (m.deletedAt ? ' gone' : '')}>
+                      <button type="button" className="more" onClick={() => setMenu(menu === id ? '' : id)} aria-label="Message options" aria-expanded={menu === id}><ChevronDown size={16} /></button>
+                      {m.deletedAt ? <span><Ban size={14} /> {m.senderId === me ? 'You deleted this message' : 'This message was deleted'}</span> : <>{m.attachment && <AttachmentView file={m.attachment} />}{m.body}</>}
+                      <small>{timeOnly(at)}</small>
+                      {menu === id && (
+                        <div className="menu-pop">
+                          <button type="button" onClick={() => remove(id, 'me')}>Delete for me</button>
+                          {m.senderId === me && !m.deletedAt && <button type="button" onClick={() => remove(id, 'everyone')}>Delete for everyone</button>}
+                          <button type="button" onClick={() => setMenu('')}>Cancel</button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {c && (
+                    <button type="button" className={'bubble call-log' + (c.callerId === me ? ' mine' : '') + (isMissed(c, me) ? ' missed' : '')} onClick={() => startCall(open.other, c.video)} title="Call again">
+                      {isMissed(c, me) ? <PhoneMissed size={18} /> : c.callerId === me ? <PhoneOutgoing size={18} /> : <PhoneIncoming size={18} />}
+                      <span>{callLabel(c, me)}<small>{timeOnly(at)}</small></span>
+                    </button>
+                  )}
+                </Fragment>
+              ))}
               <div ref={end} />
             </div>
             {files.length > 0 && (
