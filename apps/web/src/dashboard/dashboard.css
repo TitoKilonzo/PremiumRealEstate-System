@@ -49,3 +49,18 @@
 .chat{display:block;height:calc(100dvh - 120px)}.chat-list{height:100%;border:0}.chat-thread{display:none;height:100%}
 .chat.has-open .chat-list{display:none}.chat.has-open .chat-thread{display:flex}.dash .back{display:grid}
 }
+
+.wall-rooftops{background:#fbfdff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='48'%3E%3Cpath d='M8 26l10-9 10 9M40 40l8-7 8 7' fill='none' stroke='%230EA5E9' stroke-opacity='.13' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E")}
+.wall-sunset{background:linear-gradient(160deg,#eaf6ff,#fff3e4 60%,#ffe6e6)}
+.bubble{border-radius:16px 16px 16px 3px;box-shadow:0 1px 2px #12304714}.bubble.mine{border-radius:16px 16px 3px 16px}
+.media{display:block;max-width:min(260px,100%);max-height:280px;border-radius:10px;margin-bottom:4px}
+audio.media{width:240px}
+.file-card{display:flex;align-items:center;gap:10px;padding:8px 10px;background:#ffffffc9;border-radius:10px;color:#123047;white-space:normal}
+.file-card span{min-width:0;flex:1}.file-card b{display:block;overflow-wrap:anywhere;font-size:14px}
+.chat-thread>form{align-items:center}.chat-thread>form label.icon{cursor:pointer}
+.chat-thread>form .spinner-arc .arc{stroke:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}.chips span{display:flex;align-items:center;gap:6px;background:#EAF7FE;border-radius:20px;padding:4px 6px 4px 12px;font-size:13px}
+.chips button{border:0;background:none;cursor:pointer;display:grid}
+.tone{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.tone .filter{flex:1;min-width:180px}
+.call-box{max-height:100%;overflow-y:auto}
+.call-files{max-height:28vh;overflow-y:auto;display:grid;justify-items:center;gap:10px;margin-bottom:14px}.call-files .media{max-height:140px}

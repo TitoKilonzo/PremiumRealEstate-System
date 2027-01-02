@@ -1,9 +1,12 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { io, Socket } from 'socket.io-client';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { Mic, MicOff, Paperclip, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
 import { API, SOCKET_URL, api, storedUser } from './api';
 import { useIdleLogout } from './idle';
+import AttachmentView from './Attachment';
+import { Message, sendFile } from './files';
+import { play, playRingback, unlockSound } from './sounds';
 
 type Peer = { id: string; fullName: string };
 type Call = { id: string; peer: Peer; video: boolean; stage: 'incoming' | 'outgoing' | 'connecting' | 'live'; offer?: RTCSessionDescriptionInit };
@@ -28,6 +31,7 @@ export function Realtime({ children }: { children: ReactNode }) {
   const stream = useRef<MediaStream | null>(null);
   const pending = useRef<RTCIceCandidateInit[]>([]);
 
+  const [shared, setShared] = useState<Message[]>([]);
   const idle = useIdleLogout(userId, !!call && call.stage !== 'incoming', socket);
 
   const update = (next: Call | null) => { callRef.current = next; setCall(next); };
@@ -35,7 +39,7 @@ export function Realtime({ children }: { children: ReactNode }) {
     pc.current?.close(); pc.current = null;
     stream.current?.getTracks().forEach(t => t.stop()); stream.current = null;
     pending.current = [];
-    setLocal(null); setRemote(null); setMuted(false); setCameraOff(false);
+    setLocal(null); setRemote(null); setMuted(false); setCameraOff(false); setShared([]);
     update(null);
     setNotice(message);
   }, []);
@@ -68,6 +72,7 @@ export function Realtime({ children }: { children: ReactNode }) {
     });
     s.on('call:end', ({ callId }) => { if (isCurrent(callId)) finish('Call ended'); });
     s.on('call:taken', ({ callId }) => { if (isCurrent(callId) && callRef.current?.stage === 'incoming') finish(); });
+    s.on('message:new', (m: Message) => { if (m.senderId !== userId) play(userId, 'message'); });
     setSocket(s);
     return () => { clearTimeout(retry); s.disconnect(); setSocket(null); finish(); };
   }, [userId, finish]);
@@ -77,6 +82,45 @@ export function Realtime({ children }: { children: ReactNode }) {
     const t = setTimeout(() => setNotice(''), 5000);
     return () => clearTimeout(t);
   }, [notice]);
+
+  useEffect(() => {
+    window.addEventListener('pointerdown', unlockSound);
+    window.addEventListener('keydown', unlockSound);
+    return () => { window.removeEventListener('pointerdown', unlockSound); window.removeEventListener('keydown', unlockSound); };
+  }, []);
+
+  // Ringtone for the person being called, ringback for the caller, and give up after 45 seconds.
+  useEffect(() => {
+    if (!userId || !call || (call.stage !== 'incoming' && call.stage !== 'outgoing')) return;
+    const incoming = call.stage === 'incoming';
+    const stop = incoming ? play(userId, 'call', true) : playRingback();
+    const vibrate = incoming ? setInterval(() => navigator.vibrate?.([400, 200, 400]), 2000) : undefined;
+    const timeout = setTimeout(() => {
+      if (incoming) return finish('Missed call from ' + call.peer.fullName);
+      hangUp();
+      setNotice('No answer');
+    }, incoming ? 50_000 : 45_000);
+    return () => { stop(); clearInterval(vibrate); navigator.vibrate?.(0); clearTimeout(timeout); };
+  }, [call?.id, call?.stage, userId]);
+
+  // Files can be shared during a call; show the ones that arrive while it is open.
+  useEffect(() => {
+    if (!socket || !call) return;
+    const peer = call.peer.id;
+    let conversationId = '';
+    api('/conversations', { method: 'POST', body: { userId: peer } }).then(d => { conversationId = d.conversation.id; }).catch(() => {});
+    const receive = (m: Message) => { if (m.attachment && m.conversationId === conversationId) setShared(list => [...list, m]); };
+    socket.on('message:new', receive);
+    return () => { socket.off('message:new', receive); };
+  }, [socket, call?.id]);
+
+  async function share(files: File[]) {
+    if (!files.length || !callRef.current) return;
+    try {
+      const d = await api('/conversations', { method: 'POST', body: { userId: callRef.current.peer.id } });
+      for (const file of files) await sendFile(d.conversation.id, file);
+    } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not send the file'); }
+  }
 
   async function connect(current: Call) {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Calls need HTTPS and a browser with microphone support.');
@@ -128,6 +172,11 @@ export function Realtime({ children }: { children: ReactNode }) {
   function hangUp() {
     const current = callRef.current;
     if (current) socket?.emit('call:end', { to: current.peer.id, callId: current.id });
+    // Leave a note in the chat if the call was never answered.
+    if (current?.stage === 'outgoing')
+      api('/conversations', { method: 'POST', body: { userId: current.peer.id } })
+        .then(d => api(`/conversations/${d.conversation.id}/messages`, { method: 'POST', body: { body: `📞 Missed ${current.video ? 'video' : 'voice'} call` } }))
+        .catch(() => {});
     finish();
   }
 
@@ -156,6 +205,7 @@ export function Realtime({ children }: { children: ReactNode }) {
               <video className="remote" autoPlay playsInline ref={attach(remote)} />
               {call.video && <video className="local" autoPlay playsInline muted ref={attach(local)} />}
             </div>
+            {shared.length > 0 && <div className="call-files">{shared.map(m => <div key={m.id}><small>{m.senderId === userId ? 'You' : call.peer.fullName} shared</small><AttachmentView file={m.attachment!} /></div>)}</div>}
             <div className="call-actions">
               {call.stage === 'incoming' ? (
                 <>
@@ -166,6 +216,7 @@ export function Realtime({ children }: { children: ReactNode }) {
                 <>
                   <button className="round" onClick={() => { toggle('audio', !muted); setMuted(!muted); }} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button>
                   {call.video && <button className="round" onClick={() => { toggle('video', !cameraOff); setCameraOff(!cameraOff); }} aria-label={cameraOff ? 'Turn camera on' : 'Turn camera off'}>{cameraOff ? <VideoOff /> : <Video />}</button>}
+                  <label className="round" title="Share a file"><Paperclip /><input type="file" multiple hidden aria-label="Share a file" onChange={e => { share(Array.from(e.target.files ?? [])); e.target.value = ''; }} /></label>
                   <button className="round decline" onClick={hangUp} aria-label="Hang up"><PhoneOff /></button>
                 </>
               )}

@@ -1,12 +1,15 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { ArrowLeft, Phone, Send, Video } from 'lucide-react';
+import { ArrowLeft, Mic, Paperclip, Phone, Send, Square, Video, X } from 'lucide-react';
 import { api } from '../api';
 import { useRealtime } from '../realtime';
 import { label } from './shared';
+import AttachmentView from '../Attachment';
+import Spinner from '../Spinner';
+import { MAX_FILE_BYTES, Message, fileSize, preview, sendFile } from '../files';
+import { loadSettings } from '../sounds';
 
 type Person = { id: string; fullName: string; roles: string[] };
-type Message = { id: string; conversationId: string; senderId: string; body: string; createdAt: string };
 type Conversation = { id: string; other: Person; last: Message | null; unread: number };
 
 const time = (v: string) => new Date(v).toLocaleString('en-KE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -24,6 +27,10 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
   const [people, setPeople] = useState<Person[]>([]);
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
+  const [files, setFiles] = useState<File[]>([]);
+  const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
   const openId = useRef(open?.id);
   openId.current = open?.id;
   const end = useRef<HTMLDivElement>(null);
@@ -36,7 +43,7 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
 
   useEffect(() => {
     if (!open) return;
-    setMessages([]); setError('');
+    setMessages([]); setError(''); setFiles([]); stopRecording(false);
     api(`/conversations/${open.id}/messages`).then(d => { if (openId.current === open.id) { setMessages(d.items); setMore(d.more); markRead(open.id); } }).catch(fail);
   }, [open?.id]);
 
@@ -61,11 +68,70 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
     return () => clearTimeout(t);
   }, [search]);
 
+  // A finished voice note is sent to the chat it was recorded in.
+  function stopRecording(keep: boolean) {
+    const current = recorder.current;
+    if (!current) return;
+    recorder.current = null;
+    if (!keep) current.onstop = () => current.stream.getTracks().forEach(t => t.stop());
+    current.stop();
+    setRecording(false);
+  }
+  useEffect(() => () => stopRecording(false), []);
+
+  async function record() {
+    if (!open) return;
+    const conversationId = open.id;
+    setError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (openId.current !== conversationId) return stream.getTracks().forEach(t => t.stop());
+      const current = new MediaRecorder(stream, { audioBitsPerSecond: 32_000 });
+      const chunks: Blob[] = [];
+      current.ondataavailable = e => chunks.push(e.data);
+      current.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const type = current.mimeType.split(';')[0];
+        const name = 'Voice note.' + (type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm');
+        try { const m = await sendFile(conversationId, new File(chunks, name, { type })); if (openId.current === conversationId) setMessages(list => add(list, m)); }
+        catch (x) { fail(x as Error); }
+      };
+      current.start();
+      recorder.current = current;
+      setRecording(true);
+      setTimeout(() => { if (recorder.current === current) stopRecording(true); }, 120_000);
+    } catch { setError('Allow microphone access to record a voice note.'); }
+  }
+
+  function choose(list: FileList | null) {
+    const picked = Array.from(list ?? []);
+    const tooBig = picked.find(f => f.size > MAX_FILE_BYTES && !f.type.startsWith('image/'));
+    setError(tooBig ? `${tooBig.name} is larger than 4 MB` : '');
+    setFiles(current => [...current, ...picked.filter(f => f !== tooBig)].slice(0, 5));
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault();
     const body = text.trim();
-    if (!body || !open) return;
-    setText(''); setError('');
+    if ((!body && !files.length) || !open || sending) return;
+    setError('');
+    if (files.length) {
+      const conversationId = open.id;
+      let caption = body;
+      setSending(true);
+      try {
+        for (const file of files) {
+          const m = await sendFile(conversationId, file, caption.slice(0, 500));
+          caption = '';
+          setText('');
+          setFiles(list => list.filter(f => f !== file)); // what is left can be retried
+          if (openId.current === conversationId) setMessages(list => add(list, m));
+        }
+      } catch (x) { fail(x as Error); }
+      setSending(false);
+      return;
+    }
+    setText('');
     try { const d = await api(`/conversations/${open.id}/messages`, { method: 'POST', body: { body } }); setMessages(list => add(list, d.message)); }
     catch (x) { setText(body); fail(x as Error); }
   }
@@ -83,7 +149,7 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
         </select>
         {conversations.map(c => (
           <button key={c.id} className={c.id === open?.id ? 'thread active' : 'thread'} onClick={() => setOpen(c)}>
-            <span><b>{c.other.fullName}</b><small>{c.last?.body ?? 'No messages yet'}</small></span>
+            <span><b>{c.other.fullName}</b><small>{preview(c.last)}</small></span>
             {c.unread > 0 && <em>{c.unread}</em>}
           </button>
         ))}
@@ -99,14 +165,29 @@ export default function Messages({ me, onRead }: { me: string; onRead: () => voi
               <button className="icon" onClick={() => startCall(open.other, false)} aria-label="Voice call"><Phone /></button>
               <button className="icon" onClick={() => startCall(open.other, true)} aria-label="Video call"><Video /></button>
             </header>
-            <div className="bubbles">
+            <div className={'bubbles wall-' + loadSettings(me).wallpaper}>
               {more && <button className="btn btn-outline" onClick={older}>Load older messages</button>}
-              {messages.map(m => <div key={m.id} className={m.senderId === me ? 'bubble mine' : 'bubble'}>{m.body}<small>{time(m.createdAt)}</small></div>)}
+              {messages.map(m => <div key={m.id} className={m.senderId === me ? 'bubble mine' : 'bubble'}>{m.attachment && <AttachmentView file={m.attachment} />}{m.body}<small>{time(m.createdAt)}</small></div>)}
               <div ref={end} />
             </div>
+            {files.length > 0 && (
+              <div className="chips">
+                {files.map((f, i) => <span key={i}>{f.name} · {fileSize(f.size)}<button type="button" onClick={() => setFiles(files.filter(x => x !== f))} aria-label={'Remove ' + f.name}><X size={14} /></button></span>)}
+              </div>
+            )}
             <form onSubmit={send}>
-              <input placeholder="Type a message" value={text} maxLength={2000} onChange={e => setText(e.target.value)} aria-label="Message" />
-              <button className="btn btn-dark" aria-label="Send"><Send size={18} /></button>
+              <label className="icon" title="Attach photos, videos or documents"><Paperclip size={20} /><input type="file" multiple hidden aria-label="Attach files" onChange={e => { choose(e.target.files); e.target.value = ''; }} /></label>
+              <input placeholder={recording ? 'Recording… tap stop to send' : files.length ? 'Add a caption' : 'Type a message'} value={text} maxLength={2000} disabled={recording} onChange={e => setText(e.target.value)} aria-label="Message" />
+              {recording ? (
+                <>
+                  <button type="button" className="icon" onClick={() => stopRecording(false)} aria-label="Cancel recording"><X size={20} /></button>
+                  <button type="button" className="btn btn-dark" onClick={() => stopRecording(true)} aria-label="Send voice note"><Square size={18} /></button>
+                </>
+              ) : text.trim() || files.length ? (
+                <button className="btn btn-dark" aria-label="Send" disabled={sending}>{sending ? <Spinner size={18} /> : <Send size={18} />}</button>
+              ) : (
+                <button type="button" className="btn btn-dark" onClick={record} aria-label="Record voice note"><Mic size={18} /></button>
+              )}
             </form>
           </>
         )}

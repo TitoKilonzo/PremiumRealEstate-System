@@ -8,10 +8,10 @@ export const money = (n: number) => 'KES ' + new Intl.NumberFormat('en-KE', { ma
 export const storedUser = (): User | null => { try { return JSON.parse(localStorage.getItem('makazi_user') || 'null'); } catch { return null; } };
 
 // The session itself lives in an HttpOnly cookie that scripts cannot read; only display details are stored here.
-export async function api<T = any>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T = any>(path: string, options: { method?: string; body?: unknown; file?: Blob; headers?: Record<string, string> } = {}): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(API + path, { method: options.method || 'GET', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'makazi' }, body: options.body ? JSON.stringify(options.body) : undefined });
+    r = await fetch(API + path, { method: options.method || 'GET', credentials: 'include', headers: { 'Content-Type': options.file ? 'application/octet-stream' : 'application/json', 'X-Requested-With': 'makazi', ...options.headers }, body: options.file ?? (options.body ? JSON.stringify(options.body) : undefined) });
   } catch { throw new Error('Cannot reach the server. Check that the API is running.'); }
   if (r.status === 401 && !path.startsWith('/auth/')) localStorage.removeItem('makazi_user');
   const d = r.status === 204 ? null : await r.json().catch(() => ({}));

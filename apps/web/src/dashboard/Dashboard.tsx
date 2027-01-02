@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Building2, ClipboardCheck, Heart, Home, Inbox, LayoutDashboard, LogOut, Menu, MessageCircle, Plus, Search, Send, UserRound, X } from 'lucide-react';
+import { Building2, ClipboardCheck, Heart, Home, Inbox, LayoutDashboard, LogOut, Menu, MessageCircle, Music, Plus, Search, Send, UserRound, X } from 'lucide-react';
 import { API, api, storedUser } from '../api';
 import { useRealtime } from '../realtime';
 import ListingForm from '../ListingForm';
 import Messages from './Messages';
+import Sounds from './Sounds';
 import { Browse, Inquiries, Listings, Overview, Profile, Review, Saved } from './sections';
 import { label } from './shared';
 import './dashboard.css';
@@ -39,6 +40,7 @@ export default function Dashboard() {
     ['received', 'Received inquiries', Inbox, isSeller, summary.received],
     ['messages', 'Messages & calls', MessageCircle, true, summary.unread],
     ['review', 'Review listings', ClipboardCheck, isAdmin, summary.reviews],
+    ['sounds', 'Sounds & chat look', Music, true],
     ['profile', 'Profile & security', UserRound, true],
   ];
   const visible = links.filter(l => l[3]);
@@ -77,6 +79,7 @@ export default function Dashboard() {
           {isSeller && <Route path="received" element={<Inquiries key="received" box="received" onChange={loadSummary} />} />}
           <Route path="messages" element={<Messages me={user.id} onRead={loadSummary} />} />
           {isAdmin && <Route path="review" element={<Review onChange={loadSummary} />} />}
+          <Route path="sounds" element={<Sounds userId={user.id} />} />
           <Route path="profile" element={<Profile onSaved={saveUser} />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
